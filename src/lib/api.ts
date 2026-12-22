@@ -68,15 +68,21 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   }
 
   if (!response.ok) {
-    if (response.status === 401 && authToken && !path.startsWith('/api/auth/login')) {
+    const errObj = data && typeof data === 'object' ? (data as Record<string, unknown>) : {};
+    const code = typeof errObj.code === 'string' ? errObj.code : undefined;
+    if (
+      response.status === 401 &&
+      authToken &&
+      !path.startsWith('/api/auth/login') &&
+      !path.startsWith('/api/auth/setup') &&
+      code !== 'STREAMRUN_AUTH_FAILED'
+    ) {
       onUnauthorizedCallback?.();
     }
-    const errObj = data && typeof data === 'object' ? (data as Record<string, unknown>) : {};
     const message =
       (typeof errObj.error === 'string' && errObj.error) ||
       (typeof errObj.message === 'string' && errObj.message) ||
       `Request failed (${response.status})`;
-    const code = typeof errObj.code === 'string' ? errObj.code : undefined;
     throw new ApiError(message, response.status, code);
   }
 

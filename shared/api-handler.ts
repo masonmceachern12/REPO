@@ -37,9 +37,27 @@ const loginAttempts = new Map<string, RateEntry>();
 const MAX_LOGIN_ATTEMPTS = 10;
 const RATE_WINDOW_MS = 15 * 60 * 1000;
 
-function getSessionSecret(env: RuntimeEnv): string {
+async function getSessionSecret(env: RuntimeEnv): Promise<string> {
   const configured = env.SESSION_SECRET?.trim();
   if (configured && configured.length >= 16) return configured;
+
+  // On Cloudflare Workers, requests can hit different isolates that do not share
+  // module-level memory. Derive a deterministic key from configured server secrets
+  // so signed tokens stay valid across every edge isolate even if SESSION_SECRET is unset.
+  const secretSeedParts = [
+    env.ADMIN_PASSWORD?.trim() || '',
+    env.ADMIN_EMAIL?.trim().toLowerCase() || '',
+    env.STREAMRUN_API_KEY?.trim() || '',
+  ].filter(Boolean);
+
+  if (secretSeedParts.length > 0) {
+    const data = new TextEncoder().encode(`pwxglobal-session-v1:${secretSeedParts.join(':')}`);
+    const digest = await crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+
   if (!fallbackSessionSecret) {
     fallbackSessionSecret = randomHex(32);
   }
@@ -150,6 +168,21 @@ function forwardResult(result: { status: number; data: unknown; location: string
   if (result.status === 204) {
     return jsonResponse({ ok: true }, 200);
   }
+  // Do NOT forward Streamrun's 401 as a 401 to the browser, otherwise the frontend
+  // mistakes a bad Streamrun API key for an expired dashboard login session.
+  if (result.status === 401) {
+    const upstreamMsg =
+      result.data && typeof result.data === 'object' && typeof (result.data as Record<string, unknown>).error === 'string'
+        ? String((result.data as Record<string, unknown>).error)
+        : 'Streamrun rejected the API key.';
+    return jsonResponse(
+      {
+        error: `${upstreamMsg} Check STREAMRUN_API_KEY in Settings or Cloudflare Secrets.`,
+        code: 'STREAMRUN_AUTH_FAILED',
+      },
+      502
+    );
+  }
   const payload = result.data ?? { ok: result.status < 400 };
   if (result.location) {
     return jsonResponse(
@@ -176,7 +209,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
   const url = new URL(request.url);
   const pathname = url.pathname.replace(/\/+$/, '') || '/';
   const method = request.method.toUpperCase();
-  const secret = getSessionSecret(env);
+  const secret = await getSessionSecret(env);
 
   // Public auth status
   if (pathname === '/api/auth/status' && method === 'GET') {
@@ -278,7 +311,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
   const token = extractBearer(request);
   const session = token ? await verifySessionToken(token, secret) : null;
   if (!session) {
-    return jsonResponse({ error: 'Authentication required.' }, 401);
+    return jsonResponse({ error: 'Authentication required.', code: 'SESSION_INVALID' }, 401);
   }
 
   if (pathname === '/api/auth/me' && method === 'GET') {
