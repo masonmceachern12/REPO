@@ -36,4 +36,4 @@ Never commit API keys or passwords to Git. Configure these server-side variables
    npx wrangler secret put ADMIN_PASSWORD
    npx wrangler secret put SESSION_SECRET
    ```
-4. *(Optional)* Use `.github/workflows/deploy-cloudflare.yml` by adding `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` to your GitHub repository secrets.
+4. *(Optional)* Use `.github/workflows/deploy-cloudflare.yml` by adding `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` to your GitHub repository secrets. The workflow uses `npm install` so it works cleanly with `bun.lock` or without `package-lock.json`.
